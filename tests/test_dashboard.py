@@ -144,3 +144,35 @@ def test_line_is_broken_where_quarters_are_hidden() -> None:
     assert hidden[pd.Timestamp("2019-09-30")] == 0 and hidden[pd.Timestamp("2022-03-31")] == 1
     continuous = pd.Series(pd.date_range("2019-03-31", periods=8, freq="QE"))
     assert set(charts.segments(continuous).values()) == {0}
+
+
+def test_latest_run_does_not_mix_same_day_versions() -> None:
+    previous = log().assign(dataset_version="old", code_commit="abc")
+    new = previous.tail(1).assign(dataset_version="new")
+    latest = latest_run(pd.concat([previous, new], ignore_index=True))
+    assert latest["model"].tolist() == ["dfm_k2"]
+    assert latest["dataset_version"].tolist() == ["new"]
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_current_page_without_valid_benchmark(monkeypatch: pytest.MonkeyPatch, missing: bool) -> None:
+    from nowcast.dashboard import pages
+
+    rows = log().assign(
+        dataset_version="v1", code_commit="abc", status="ok", reason="",
+        expected_publication=pd.Timestamp("2026-11-01"),
+        days_to_publication=24, horizon_applied=30,
+    )
+    if missing:
+        rows = rows[rows["model"] != "ar1"]
+    else:
+        rows.loc[rows["model"] == "ar1", ["status", "reason"]] = ["failed", "errore AR"]
+    monkeypatch.setattr(pages, "estimates", lambda: rows)
+    app = AppTest.from_function(render, kwargs={"page": "page_current"}, default_timeout=60).run()
+    assert not app.exception
+    assert not app.metric
+    assert any("AR(1) non disponibile" in item.value for item in app.info)
+    assert any("Alla data della stima" in item.value for item in app.caption)
+    assert len(app.dataframe) == 2
+    if not missing:
+        assert any("errore AR" in item.value for item in app.warning)
