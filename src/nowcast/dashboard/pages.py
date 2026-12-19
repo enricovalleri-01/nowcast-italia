@@ -79,34 +79,51 @@ def page_current() -> None:
         st.info("Nessuna stima nel registro. Esegui `python -m nowcast.pipeline nowcast`.")
         return
     first = latest.iloc[0]
-    main = main_estimates(latest)
-    benchmark = main[main["benchmark"]].iloc[0]
-    st.warning(BENCHMARK_WARNING)
     st.subheader(f"Crescita t/t del {quarter_label(first['target'])}")
-    left, right = st.columns([1, 2])
-    left.metric("AR(1), benchmark", f"{benchmark['forecast']:+.2f}%")
-    left.caption(
-        f"Intervallo 80%: da {benchmark['low80']:+.2f} a {benchmark['high80']:+.2f}  \n"
-        f"Intervallo 50%: da {benchmark['low50']:+.2f} a {benchmark['high50']:+.2f}"
+    st.caption(
+        f"Stime del {first['run_date']:%d/%m/%Y} · dataset `{first['dataset_version']}` · "
+        f"codice `{first['code_commit']}`"
     )
-    right.altair_chart(charts.interval_chart(main), width="stretch")
+    valid = latest["status"].eq("ok") & latest["forecast"].notna()
+    for row in latest[~valid].itertuples():
+        st.warning(f"{label(row.model)}: {row.reason or 'stima non disponibile'}")
+    available = latest[valid]
+    main = main_estimates(available)
+    benchmark_rows = main[main["benchmark"]]
+    if benchmark_rows.empty:
+        st.info("Benchmark AR(1) non disponibile per questa esecuzione.")
+        if not main.empty:
+            st.altair_chart(charts.interval_chart(main), width="stretch")
+    else:
+        benchmark = benchmark_rows.iloc[0]
+        st.warning(BENCHMARK_WARNING)
+        left, right = st.columns([1, 2])
+        left.metric("AR(1), benchmark", f"{benchmark['forecast']:+.2f}%")
+        left.caption(
+            f"Intervallo 80%: da {benchmark['low80']:+.2f} a {benchmark['high80']:+.2f}  \n"
+            f"Intervallo 50%: da {benchmark['low50']:+.2f} a {benchmark['high50']:+.2f}"
+        )
+        right.altair_chart(charts.interval_chart(main), width="stretch")
+    if available.empty:
+        return
     st.caption(
         f"Tratto spesso: intervallo al 50%. Tratto sottile: intervallo all'80%. {EXCLUSION_NOTE} "
-        f"Mancano {int(first['days_to_publication'])} giorni alla pubblicazione attesa "
-        f"({first['expected_publication']:%d/%m/%Y}): è applicato l'orizzonte a "
+        f"Pubblicazione attesa il {first['expected_publication']:%d/%m/%Y}. "
+        f"Alla data della stima la distanza dalla pubblicazione era di "
+        f"{int(first['days_to_publication'])} giorni. Intervalli all'orizzonte a "
         f"**{int(first['horizon_applied'])} giorni**."
     )
-    estimate_table(main)
+    if not main.empty:
+        estimate_table(main)
+    secondary = ex_post_estimates(available)
+    if secondary.empty:
+        return
     with st.expander("Varianti ex post (analisi secondaria)"):
         st.caption(
             "Stimate senza marzo-settembre 2020: usano un'informazione che nel 2020 non "
             "esisteva. Servono a misurare quanto pesa il trattamento del Covid."
         )
-        estimate_table(ex_post_estimates(latest))
-    st.caption(
-        f"Stime del {first['run_date']:%d/%m/%Y} · dataset `{first['dataset_version']}` · "
-        f"codice `{first['code_commit']}`"
-    )
+        estimate_table(secondary)
 
 
 def page_history() -> None:

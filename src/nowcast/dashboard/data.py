@@ -37,6 +37,10 @@ def latest_run(log: pd.DataFrame) -> pd.DataFrame:
     if log.empty:
         return log
     last = log[log["run_date"] == log["run_date"].max()]
+    # Il registro è append-only. Una seconda esecuzione può avere meno modelli.
+    for key in ("target", "dataset_version", "code_commit"):
+        if key in last:
+            last = last[last[key] == last.iloc[-1][key]]
     return pd.DataFrame(last.drop_duplicates("model", keep="last").reset_index(drop=True))
 
 
